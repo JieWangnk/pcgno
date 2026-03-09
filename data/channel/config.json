@@ -1,0 +1,16 @@
+{
+  "n_samples": 500,
+  "constriction_range": [
+    0.2,
+    0.6
+  ],
+  "Re_range": [
+    100,
+    500
+  ],
+  "resolution": [
+    128,
+    32
+  ],
+  "method": "analytical_approximation"
+}

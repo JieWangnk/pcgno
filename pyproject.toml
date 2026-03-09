@@ -1,0 +1,25 @@
+[project]
+name = "pcgno"
+version = "0.1.0"
+description = "Physics-Constrained Graph Neural Operators with Helmholtz Projection"
+requires-python = ">=3.9"
+dependencies = [
+    "torch>=2.0",
+    "numpy>=1.21",
+]
+
+[project.optional-dependencies]
+full = [
+    "neuralop>=0.3.0",  # FNO implementation + datasets
+    "matplotlib>=3.5",
+    "tensorboard>=2.10",
+]
+dev = [
+    "pytest>=7.0",
+    "black>=23.0",
+    "ruff>=0.1.0",
+]
+
+[tool.ruff]
+line-length = 100
+select = ["E", "F", "I", "W"]
