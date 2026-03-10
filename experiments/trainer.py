@@ -23,9 +23,13 @@ class ExperimentConfig:
     model_kwargs: Dict = field(default_factory=dict)
 
     # Loss
-    loss_type: str = 'data_only'  # 'data_only', 'strong_physics', 'weak_physics', 'projection'
+    # Options: 'data_only', 'strong_physics', 'weak_physics', 'projection',
+    #          'projection_reg' (data + projection regularizer),
+    #          'stream_function' (div-free by construction)
+    loss_type: str = 'data_only'
     lambda_data: float = 1.0
     lambda_physics: float = 0.1
+    lambda_proj: float = 0.1  # Weight for projection regularizer
 
     # Training
     batch_size: int = 16
@@ -87,13 +91,18 @@ class ChannelDataset(Dataset):
         constriction = sample['params']['constriction']
         Re = sample['params']['Re']
 
-        # Create input: broadcast params to spatial grid
+        # Create input: broadcast params to spatial grid with positional encoding
         H, W = u.shape
-        constr_field = torch.full((1, H, W), constriction, dtype=torch.float32)
-        Re_field = torch.full((1, H, W), Re / 500.0, dtype=torch.float32)  # Normalize
 
-        # Input: (2, H, W) - constriction and Re fields
-        inputs = torch.cat([constr_field, Re_field], dim=0)
+        # Normalized coordinate grids [0, 1]
+        y_grid = torch.linspace(0, 1, H).view(H, 1).expand(H, W)
+        x_grid = torch.linspace(0, 1, W).view(1, W).expand(H, W)
+
+        constr_field = torch.full((H, W), constriction, dtype=torch.float32)
+        Re_field = torch.full((H, W), Re / 500.0, dtype=torch.float32)  # Normalize
+
+        # Input: (4, H, W) - x, y, constriction, Re
+        inputs = torch.stack([x_grid, y_grid, constr_field, Re_field], dim=0)
 
         # Mask
         mask = torch.from_numpy(sample['mask']).float()
@@ -141,8 +150,8 @@ class Trainer:
         from models.baseline import get_model
 
         default_kwargs = {
-            'fno': {'in_channels': 2, 'out_channels': 3, 'modes1': 16, 'modes2': 8, 'width': 32},
-            'unet': {'in_channels': 2, 'out_channels': 3},
+            'fno': {'in_channels': 4, 'out_channels': 3, 'modes1': 16, 'modes2': 8, 'width': 32},
+            'unet': {'in_channels': 4, 'out_channels': 3},
             'mlp': {'input_dim': 4, 'output_dim': 3},
         }
 
@@ -163,6 +172,8 @@ class Trainer:
         H, W = sample['target'].shape[1:]
 
         self.data_loss = nn.MSELoss()
+        self.use_projection_reg = False
+        self.use_stream_function = False
 
         if c.loss_type == 'data_only':
             self.physics_loss = None
@@ -181,6 +192,19 @@ class Trainer:
         elif c.loss_type == 'projection':
             self.physics_loss = None
             self.projection = HelmholtzProjection(resolution_hw=(H, W)).to(self.device)
+            self.use_projection_reg = False
+
+        elif c.loss_type == 'projection_reg':
+            # Data loss + projection regularizer (encourages div-free without forcing it)
+            self.physics_loss = None
+            self.projection = HelmholtzProjection(resolution_hw=(H, W)).to(self.device)
+            self.use_projection_reg = True
+
+        elif c.loss_type == 'stream_function':
+            # Model predicts stream function, velocities derived (div-free by construction)
+            self.physics_loss = None
+            self.projection = None
+            self.use_stream_function = True
 
         else:
             raise ValueError(f"Unknown loss type: {c.loss_type}")
@@ -205,18 +229,48 @@ class Trainer:
     ) -> Dict[str, torch.Tensor]:
         """Compute loss based on configuration."""
         c = self.config
+        losses = {}
 
-        # Apply projection if configured
-        if self.projection is not None:
-            # Project velocity components to divergence-free
-            pred_vel = pred[:, :2]  # (u, v)
+        # Handle stream function: derive velocities from predicted stream function
+        if self.use_stream_function:
+            # pred[:, 0] is stream function psi, pred[:, 1] is placeholder, pred[:, 2] is pressure
+            psi = pred[:, 0:1]  # (batch, 1, H, W)
+            # u = d(psi)/dy, v = -d(psi)/dx (div-free by construction)
+            # Use finite differences
+            dy = 1.0 / psi.shape[2]
+            dx = 1.0 / psi.shape[3]
+            u = torch.gradient(psi, dim=2)[0] / dy
+            v = -torch.gradient(psi, dim=3)[0] / dx
+            pred_vel = torch.cat([u, v], dim=1)
+            pred = torch.cat([pred_vel.squeeze(1) if pred_vel.dim() > 4 else pred_vel, pred[:, 2:3]], dim=1)
+
+        # Projection regularizer mode: compute loss on raw pred, add regularizer
+        if self.use_projection_reg and self.projection is not None:
+            pred_vel = pred[:, :2]
+            pred_vel_proj = self.projection(pred_vel)
+
+            # Data loss on RAW prediction (not projected)
+            data_loss = ((pred - target) ** 2 * mask.unsqueeze(1)).mean()
+
+            # Projection regularizer: encourage pred to be close to its projection
+            proj_reg = ((pred_vel - pred_vel_proj) ** 2).mean()
+            losses['proj_reg'] = proj_reg
+
+            # For evaluation, use projected prediction
+            pred_for_eval = torch.cat([pred_vel_proj, pred[:, 2:3]], dim=1)
+
+        # Standard projection mode: compute loss on projected prediction
+        elif self.projection is not None and not self.use_projection_reg:
+            pred_vel = pred[:, :2]
             pred_vel_proj = self.projection(pred_vel)
             pred = torch.cat([pred_vel_proj, pred[:, 2:3]], dim=1)
+            data_loss = ((pred - target) ** 2 * mask.unsqueeze(1)).mean()
 
-        # Data loss (masked)
-        data_loss = ((pred - target) ** 2 * mask.unsqueeze(1)).mean()
+        else:
+            # No projection
+            data_loss = ((pred - target) ** 2 * mask.unsqueeze(1)).mean()
 
-        losses = {'data_loss': data_loss}
+        losses['data_loss'] = data_loss
 
         # Physics loss
         if self.physics_loss is not None:
@@ -231,6 +285,8 @@ class Trainer:
         total = c.lambda_data * data_loss
         if 'physics_loss' in losses:
             total = total + c.lambda_physics * losses['physics_loss']
+        if 'proj_reg' in losses:
+            total = total + c.lambda_proj * losses['proj_reg']
 
         losses['total_loss'] = total
 

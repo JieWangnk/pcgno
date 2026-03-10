@@ -69,12 +69,14 @@ class SpectralConv2d(nn.Module):
         self.modes1 = modes1  # Number of Fourier modes in x
         self.modes2 = modes2  # Number of Fourier modes in y
 
-        self.scale = 1 / (in_channels * out_channels)
+        # Xavier-like initialization for complex weights
+        # Variance should be 1/in_channels to maintain variance through einsum
+        self.scale = (1 / in_channels) ** 0.5
         self.weights1 = nn.Parameter(
-            self.scale * torch.rand(in_channels, out_channels, modes1, modes2, dtype=torch.cfloat)
+            self.scale * torch.randn(in_channels, out_channels, modes1, modes2, dtype=torch.cfloat)
         )
         self.weights2 = nn.Parameter(
-            self.scale * torch.rand(in_channels, out_channels, modes1, modes2, dtype=torch.cfloat)
+            self.scale * torch.randn(in_channels, out_channels, modes1, modes2, dtype=torch.cfloat)
         )
 
     def compl_mul2d(self, x: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:

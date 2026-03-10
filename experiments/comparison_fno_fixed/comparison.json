@@ -1,0 +1,34 @@
+{
+  "data_only": {
+    "l2_error": 0.15351562321186066,
+    "div_rms": 9.177930679321289,
+    "div_max": 71.31631256103516,
+    "pressure_error": 3.8545398856513204e-05,
+    "inference_time_ms": 18.00267107995751,
+    "training_time_s": 683.044801235199
+  },
+  "strong_physics": {
+    "l2_error": 0.4659817337989807,
+    "div_rms": 2.805138578414917,
+    "div_max": 16.89634719848633,
+    "pressure_error": 0.056860755383968356,
+    "inference_time_ms": 20.92268029002298,
+    "training_time_s": 755.0747935771942
+  },
+  "weak_physics": {
+    "l2_error": 0.49946858048439025,
+    "div_rms": 11.782859001159668,
+    "div_max": 176.31781005859375,
+    "pressure_error": 7.988994533661753e-05,
+    "inference_time_ms": 23.230356150015723,
+    "training_time_s": 774.4989948272705
+  },
+  "projection": {
+    "l2_error": 0.5073833417892456,
+    "div_rms": 0.1087156879901886,
+    "div_max": 0.5339328575134278,
+    "pressure_error": 5.239287274889648e-05,
+    "inference_time_ms": 19.638022649960476,
+    "training_time_s": 766.8113985061646
+  }
+}
