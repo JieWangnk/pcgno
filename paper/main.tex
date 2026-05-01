@@ -1,20 +1,40 @@
-\documentclass[11pt]{article}
+% ============================================================
+% MICCAI 2026 / DT4H workshop submission
+% Class: Springer LNCS (llncs.cls) -- obtain from Springer or
+% the workshop's submission package and place llncs.cls,
+% splncs04.bst alongside this file before compiling.
+% ============================================================
+\documentclass[runningheads]{llncs}
 
-\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{booktabs}
 \usepackage{multirow}
-\usepackage{graphicx}
-\usepackage{hyperref}
 \usepackage{enumitem}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{xcolor}
 \usepackage{subcaption}
+\usepackage[hidelinks]{hyperref}
 
 \title{Representation-Matched Incompressibility Enforcement for Neural Operators in Hemodynamic Flow Prediction}
-\author{Draft manuscript for PCGNO project}
-\date{March 2026}
+\titlerunning{Representation-Matched Incompressibility for Neural Operators}
+
+% ---------- Anonymised author block for double-blind review ----------
+\author{Anonymous Authors}
+\authorrunning{Anonymous}
+\institute{Anonymous Institution}
+
+% ---------- Camera-ready author block (uncomment after acceptance, comment out the anonymised block above) ----------
+% \author{Jie Wang\inst{1}\thanks{Corresponding author.} \and
+%         Dania Ahmed\inst{1} \and
+%         Emily Manchester\inst{1} \and
+%         Alistair Revell\inst{1}}
+% \authorrunning{J. Wang et al.}
+% \institute{Department of Mechanical, Aerospace and Civil Engineering,\\
+%            The University of Manchester, Manchester, M13 9PL, UK\\
+%            \email{jie.wang-2@manchester.ac.uk}}
 
 \begin{document}
 
@@ -22,6 +42,8 @@
 
 \begin{abstract}
 We study incompressibility enforcement for neural operators predicting hemodynamic velocity fields on both regular grids and patient-specific unstructured meshes. Existing work has shown that projection-based methods can enforce divergence-free flow effectively on structured grids, while separate lines of research have developed operator-learning models for irregular geometries. What remains unclear is whether the most suitable incompressibility mechanism should change with the representation class of the model, and what a native unstructured alternative should be when exact spectral projection is not naturally defined on the mesh. We address this gap by comparing representation-compatible constraints across grid-based Fourier Neural Operators (FNOs) and mesh-based DeepONets. For FNO, spectral Helmholtz projection is a natural exact mechanism and yields machine-precision conservation on the structured grid. For DeepONet on unstructured meshes, we replace an auxiliary mesh-grid-mesh workaround with a native continuity regularizer based on local point-cloud least-squares operators. Across the experiments reported here, hard projection is the most effective option among the tested grid-based strategies when strict mass conservation is required, while native divergence regularization is the strongest of the tested unstructured choices for patient-mesh prediction. Boundary-condition losses are not universally beneficial: they degrade FNO accuracy once exact projection is present, but can improve near-wall adherence for DeepONet when the downstream target is wall-sensitive. These results support a representation-matched design principle for scientific machine learning rather than a single universal physics loss.
+
+\keywords{Neural operators \and Helmholtz projection \and Incompressible flow \and Hemodynamics \and DeepONet \and Fourier neural operator \and Physics-constrained learning}
 \end{abstract}
 
 \section{Introduction}
@@ -240,8 +262,13 @@ The strongest defensible claim is not that incompressibility has been fully solv
 \paragraph{Limitations and Future Work.}
 Our study has several limitations that motivate future work. First, the native mesh divergence regularizer is approximate; developing exact Helmholtz projection for unstructured meshes via FEM-based Poisson solvers remains an open challenge. Second, our experiments use 2D axisymmetric flows; extension to full 3D patient-specific hemodynamics with curved boundaries is needed for clinical translation. Third, we do not address temporal consistency across cardiac cycles; autoregressive formulations with rollout training may improve long-horizon prediction stability. Finally, uncertainty quantification for clinical decision support requires probabilistic extensions such as Bayesian neural operators or ensemble methods.
 
-\section*{Acknowledgments}
-This work was supported by [funding sources]. Computational resources were provided by [computing center].
+% ---------- Acknowledgments removed for double-blind review ----------
+% Restore for camera-ready, e.g.:
+% \begin{credits}
+% \subsubsection{\ackname} This work was supported by [funding source / grant number].
+% Computational resources were provided by [HPC facility, e.g. CSF3, University of Manchester].
+% \subsubsection{\discintname} The authors have no competing interests to declare.
+% \end{credits}
 
 \begin{thebibliography}{99}
 
