@@ -1,0 +1,16 @@
+{
+  "k_values": [
+    8,
+    12
+  ],
+  "lambda_values": [
+    0.001,
+    0.01
+  ],
+  "n_seeds": 2,
+  "n_epochs": 20,
+  "batch_size": 32,
+  "embed_dim": 256,
+  "data_path": "/home/mchi4jw4/GitHub/cfd-ml-surrogate/data/field_dataset_100cases.npz",
+  "output_dir": "experiments/deeponet_sweep_cpu"
+}

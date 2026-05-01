@@ -48,9 +48,16 @@ class HelmholtzProjection(nn.Module):
         k_sq = KX**2 + KY**2
         k_sq[0, 0] = 1.0  # Avoid division by zero
 
+        # Nyquist mask: zero out Nyquist frequencies to maintain Hermitian symmetry
+        # This is required because 1j*k*f_hat breaks Hermitian symmetry at Nyquist
+        nyquist_mask = torch.ones(H, W, dtype=torch.bool)
+        nyquist_mask[H//2, :] = False  # Nyquist in x
+        nyquist_mask[:, W//2] = False  # Nyquist in y
+
         self.register_buffer('kx', KX)
         self.register_buffer('ky', KY)
         self.register_buffer('k_sq', k_sq)
+        self.register_buffer('nyquist_mask', nyquist_mask)
 
     def forward(self, velocity: torch.Tensor) -> torch.Tensor:
         """
@@ -72,6 +79,7 @@ class HelmholtzProjection(nn.Module):
             self.kx = self.kx.to(u.device)
             self.ky = self.ky.to(u.device)
             self.k_sq = self.k_sq.to(u.device)
+            self.nyquist_mask = self.nyquist_mask.to(u.device)
             self.lazy_init = False
 
         # Step 1: Compute divergence in Fourier space
@@ -79,13 +87,18 @@ class HelmholtzProjection(nn.Module):
         v_hat = fft.fft2(v)
         div_hat = 1j * self.kx * u_hat + 1j * self.ky * v_hat
 
+        # Zero out Nyquist modes to maintain Hermitian symmetry
+        div_hat = div_hat * self.nyquist_mask
+
         # Step 2: Solve Poisson equation ∇²φ = div(u)
         phi_hat = -div_hat / self.k_sq
         phi_hat[..., 0, 0] = 0  # Zero mean (gauge condition)
 
-        # Step 3: Compute gradient of φ and subtract
-        grad_phi_x = fft.ifft2(1j * self.kx * phi_hat).real
-        grad_phi_y = fft.ifft2(1j * self.ky * phi_hat).real
+        # Step 3: Compute gradient of φ (also masked)
+        grad_phi_x_hat = (1j * self.kx * phi_hat) * self.nyquist_mask
+        grad_phi_y_hat = (1j * self.ky * phi_hat) * self.nyquist_mask
+        grad_phi_x = fft.ifft2(grad_phi_x_hat).real
+        grad_phi_y = fft.ifft2(grad_phi_y_hat).real
 
         u_corrected = u - grad_phi_x
         v_corrected = v - grad_phi_y

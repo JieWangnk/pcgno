@@ -50,6 +50,11 @@ def divergence_2d_spectral(u: torch.Tensor, v: torch.Tensor,
     v_hat = fft.fft2(v)
 
     div_hat = 1j * KX * u_hat + 1j * KY * v_hat
+
+    # Zero out Nyquist modes to maintain Hermitian symmetry
+    div_hat[..., H//2, :] = 0
+    div_hat[..., :, W//2] = 0
+
     return fft.ifft2(div_hat).real
 
 

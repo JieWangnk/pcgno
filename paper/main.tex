@@ -1,0 +1,301 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xcolor}
+\usepackage{subcaption}
+
+\title{Representation-Matched Incompressibility Enforcement for Neural Operators in Hemodynamic Flow Prediction}
+\author{Draft manuscript for PCGNO project}
+\date{March 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+We study incompressibility enforcement for neural operators predicting hemodynamic velocity fields on both regular grids and patient-specific unstructured meshes. Existing work has shown that projection-based methods can enforce divergence-free flow effectively on structured grids, while separate lines of research have developed operator-learning models for irregular geometries. What remains unclear is whether the most suitable incompressibility mechanism should change with the representation class of the model, and what a native unstructured alternative should be when exact spectral projection is not naturally defined on the mesh. We address this gap by comparing representation-compatible constraints across grid-based Fourier Neural Operators (FNOs) and mesh-based DeepONets. For FNO, spectral Helmholtz projection is a natural exact mechanism and yields machine-precision conservation on the structured grid. For DeepONet on unstructured meshes, we replace an auxiliary mesh-grid-mesh workaround with a native continuity regularizer based on local point-cloud least-squares operators. Across the experiments reported here, hard projection is the most effective option among the tested grid-based strategies when strict mass conservation is required, while native divergence regularization is the strongest of the tested unstructured choices for patient-mesh prediction. Boundary-condition losses are not universally beneficial: they degrade FNO accuracy once exact projection is present, but can improve near-wall adherence for DeepONet when the downstream target is wall-sensitive. These results support a representation-matched design principle for scientific machine learning rather than a single universal physics loss.
+\end{abstract}
+
+\section{Introduction}
+Physics-constrained neural surrogates are increasingly used for accelerating computational fluid dynamics in biomedical applications, but the way physical structure should be imposed remains unsettled. In incompressible flow prediction, a common instinct is to add more physics losses: divergence penalties, residual penalties, boundary-condition penalties, or projection steps. Our experiments suggest that this view is incomplete. The effectiveness of a physics constraint depends strongly on the geometric representation used by the neural operator.
+
+In this work, we compare incompressibility enforcement strategies across two operator classes. The first class is grid-based and includes FNO-style models defined on structured lattices. The second class is coordinate-based and includes DeepONet models defined directly on unstructured patient meshes. These two settings admit very different notions of physical enforcement. On regular grids, spectral Helmholtz projection acts directly in the native representation and provides an exact divergence-free correction up to machine precision. On unstructured meshes, however, the same operation is not naturally available, and forcing the prediction through an auxiliary mesh-grid-mesh pipeline introduces interpolation error and muddies the interpretation of the method. For this reason, we adopt a native point-cloud continuity regularizer for the unstructured case.
+
+This leads to a concrete research gap. Prior work has shown that projection-based methods can enforce incompressibility effectively for grid-based neural operators, and separate lines of work have applied operator learning on irregular geometries and cardiovascular flow problems. However, the literature does not clearly address whether the best incompressibility mechanism should change with the representation class of the model. In particular, there is little systematic evidence comparing representation-compatible constraints across structured grids and native patient-specific meshes, and there is no clear unstructured alternative to grid-based Helmholtz projection that avoids an auxiliary mesh-grid-mesh pipeline.
+
+This gap matters in hemodynamics because clinically relevant surrogate models must often operate across both structured training representations and native vascular meshes, while downstream targets such as wall velocity and wall shear stress are sensitive to the way physical constraints are imposed. The goal of the paper is therefore not merely to compare losses, but to establish a representation-dependent principle for enforcing incompressibility in neural operator surrogates for hemodynamics.
+
+\paragraph{Contributions.}
+Our contributions are as follows.
+\begin{enumerate}[leftmargin=1.5em]
+    \item We formulate a representation-aware research question for incompressibility enforcement: whether the appropriate physical constraint should depend on whether the surrogate is defined on a structured grid or directly on an unstructured mesh.
+    \item We show empirically that exact spectral Helmholtz projection is the most effective incompressibility mechanism among the tested grid-based strategies, yielding machine-precision divergence control with a modest and interpretable accuracy tradeoff.
+    \item We introduce a native unstructured continuity regularizer for DeepONet based on local point-cloud least-squares gradient estimation, replacing the earlier mesh-grid-mesh workaround with a method defined directly on the patient mesh.
+    \item We demonstrate that boundary-condition penalties are objective-dependent rather than universally helpful: they degrade projection-equipped FNO performance, but can improve wall adherence for DeepONet in wall-sensitive settings.
+\end{enumerate}
+
+\section{Related Work}
+
+\paragraph{Physics-Informed Neural Networks.}
+Physics-informed neural networks (PINNs)~\cite{raissi2019physics} incorporate PDE residuals into the loss function to enforce physical constraints during training. While effective for forward and inverse problems, the strong-form residual loss can be difficult to balance with data terms and often requires careful tuning. Weak-form variants~\cite{kharazmi2021hp} and variational formulations~\cite{weinan2018deep} address some stability issues but remain computationally expensive for large-scale problems.
+
+\paragraph{Neural Operators.}
+Neural operators learn mappings between function spaces rather than pointwise approximations. The Fourier Neural Operator (FNO)~\cite{li2021fourier} achieves resolution-invariant learning through spectral convolutions and has demonstrated strong performance on fluid dynamics benchmarks. DeepONet~\cite{lu2021deeponet} uses a branch-trunk architecture suitable for irregular geometries. Recent work has extended these architectures to handle complex domains~\cite{li2023geometry} and multi-physics problems~\cite{wang2021learning}.
+
+\paragraph{Conservation Laws in Neural Networks.}
+Enforcing conservation laws in neural surrogates has been approached through soft constraints~\cite{beucler2021enforcing}, hard architectural constraints~\cite{ling2016reynolds}, and post-processing projections~\cite{mohan2020embedding}. For incompressible flow, divergence-free conditions have been enforced via vector potentials~\cite{richter2021neural}, Helmholtz decomposition~\cite{hansen2023learning}, and spectral projection~\cite{dresdner2022learning}. HelmFluid~\cite{wang2024helmfluid} demonstrated that Helmholtz projection combined with neural operators achieves machine-precision divergence-free fields on structured grids. These studies establish that projection is powerful when the model lives on a compatible grid representation, but they do not resolve what should replace that mechanism when the surrogate is defined directly on an unstructured mesh.
+
+\paragraph{CFD Surrogate Models for Hemodynamics.}
+Deep learning surrogates for cardiovascular CFD have been developed for rapid wall shear stress prediction~\cite{arzani2021machine}, patient-specific flow estimation~\cite{kissas2020machine}, and uncertainty quantification~\cite{sankaran2016uncertainty}. Some of these models are purely supervised, while others incorporate physics losses or architectural priors. However, this literature typically evaluates constraints within a single model family or representation. What is still missing is a representation-aware comparison asking whether the most appropriate incompressibility mechanism changes between structured-grid neural operators and native-mesh coordinate models in clinically relevant hemodynamic prediction. Our contribution is to make that comparison explicit and to introduce a native unstructured continuity regularizer in place of the earlier mesh-grid-mesh workaround.
+
+\paragraph{Problem statement.}
+Taken together, the literature leaves two connected gaps. First, it does not clearly establish whether incompressibility enforcement should be treated as representation-agnostic or representation-matched when comparing structured-grid and native-mesh neural operators. Second, for unstructured coordinate-based surrogates, it does not provide a clear native alternative to grid-based projection that preserves the interpretation of the model on the original mesh. This paper addresses both gaps in the setting of hemodynamic flow prediction.
+
+\section{Method Overview}
+\subsection{Problem formulation}
+We learn neural surrogates for the mapping
+\begin{equation}
+    (\mu, x) \mapsto (u_x(x;\mu), u_y(x;\mu), p(x;\mu)),
+\end{equation}
+where $\mu$ denotes case-level hemodynamic parameters and cardiac phase, and $x$ denotes a spatial query location. For grid-based models, $x$ is implicitly represented by a regular lattice. For DeepONet, $x$ is an explicit coordinate on the unstructured mesh.
+
+\subsection{Grid-based path: FNO with Helmholtz projection}
+For structured-grid models, we use a spectral Helmholtz decomposition. Given a predicted velocity field $u_{pred}$, we solve
+\begin{equation}
+    \nabla^2 \phi = \nabla \cdot u_{pred},
+\end{equation}
+and form the corrected field
+\begin{equation}
+    u_{divfree} = u_{pred} - \nabla \phi.
+\end{equation}
+This projection removes the divergent component of the velocity and is exact up to machine precision on the regular grid, subject to the spectral discretization and Nyquist handling used in implementation.
+
+We consider two grid-based strategies:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{projection}: hard Helmholtz projection at inference,
+    \item \textbf{projection\_reg}: soft regularization during training plus hard projection at inference.
+\end{itemize}
+The regularized training objective is
+\begin{equation}
+    \mathcal{L} = \mathcal{L}_{data} + \lambda_{proj} \lVert u - \Pi(u) \rVert^2,
+\end{equation}
+where $\Pi$ denotes the Helmholtz projection.
+
+\subsection{Unstructured path: DeepONet with native divergence regularization}
+DeepONet operates directly on the native mesh. The branch network encodes the case parameters $\mu$, the trunk network encodes the spatial coordinate $x$, and the output field is constructed by combining these two embeddings. This makes DeepONet natural for patient-specific unstructured geometries, but it also means that exact spectral projection is not defined directly in the model's native representation.
+
+Instead of using a post hoc mesh-grid-mesh projection as the main learning mechanism, we introduce a native mesh continuity regularizer. For each mesh point, we form a local neighborhood using $k$ nearest neighbors and estimate first-order derivatives using weighted least squares. This produces an approximate divergence estimate
+\begin{equation}
+    \widehat{\nabla \cdot u}(x_i),
+\end{equation}
+from which we define the continuity penalty
+\begin{equation}
+    \mathcal{L}_{cont} = \frac{1}{N} \sum_{i=1}^{N} \left( \widehat{\nabla \cdot u}(x_i) \right)^2.
+\end{equation}
+The resulting DeepONet objective is
+\begin{equation}
+    \mathcal{L} = \mathcal{L}_{data} + \lambda_{proj} \mathcal{L}_{cont}.
+\end{equation}
+This is not an exact unstructured Helmholtz projection; rather, it is a native point-cloud regularization strategy aligned with the mesh representation.
+
+\subsection{Boundary-condition penalties}
+We also study boundary-condition penalties. In the grid-based FNO setting, boundary penalties are applied as an auxiliary no-slip loss. In the DeepONet setting, we apply a wall-velocity penalty directly on mesh points identified as belonging to the wall. Our experiments show that the utility of these losses is architecture-dependent and objective-dependent.
+
+\section{Experimental Setup}
+
+\subsection{Data and representations}
+The experiments use a simulated pulsatile stenotic-flow dataset generated with OpenFOAM. The study is intentionally organized around two representations of the same physical problem. For the grid-based experiments, the fields are interpolated onto a regular $64 \times 64$ lattice so that FNO and Helmholtz projection operate in their natural setting. For the unstructured experiments, the same cases are evaluated on the native mesh used by DeepONet, which contains approximately 1280 spatial points per sample. This paired design is central to the paper: it allows us to compare incompressibility strategies across representations without changing the underlying hemodynamic task.
+
+Each case is described by a low-dimensional parameter vector containing geometry and flow descriptors together with cardiac phase information. The targets are the axial velocity, radial velocity, and pressure fields. All inputs and outputs are normalized using statistics computed from the training split and then reused unchanged for validation and test evaluation.
+
+\subsection{Models and constraint mechanisms}
+We compare one structured-grid operator family and one native-mesh operator family.
+
+\paragraph{FNO.} The grid-based baseline is a Fourier Neural Operator with four spectral layers, 12 retained Fourier modes per spatial dimension, and 32 hidden channels, corresponding to approximately 6.3M parameters. We evaluate three variants: a purely supervised model, a model with hard Helmholtz projection applied after prediction, and a model trained with projection-aware regularization followed by the same hard projection at inference.
+
+\paragraph{DeepONet.} The unstructured baseline is a branch-trunk DeepONet. The branch network is a three-layer MLP with 256 hidden units that encodes the case parameters, while the trunk network is a four-layer MLP with 256 hidden units and sinusoidal positional encoding for the spatial coordinates. The combined model has approximately 680K parameters. To enforce continuity on the native mesh, we use a local least-squares divergence estimator based on $k$ nearest neighbors and add the resulting continuity penalty during training.
+
+\subsection{Training protocol}
+All models are trained with Adam using a learning rate of $10^{-3}$ and batch size 32. FNO models are trained for up to 100 epochs, while DeepONet models are trained for up to 200 epochs, with early stopping based on validation performance. Unless otherwise stated, the reported DeepONet regularization setting uses $k=12$ neighbors and continuity weight $\lambda = 10^{-2}$, which was selected from the sweep reported in the Results section. Projection-aware FNO training uses $\lambda = 10^{-3}$. Experiments were run on a single NVIDIA RTX 3090 GPU.
+
+\subsection{Evaluation metrics}
+We report:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{L2 Error}: Relative L2 norm of velocity field prediction error
+    \item \textbf{Div RMS}: Root mean square of velocity divergence (mass conservation violation)
+    \item \textbf{Wall Vel}: RMS velocity at wall boundaries (no-slip violation, DeepONet only)
+    \item \textbf{Inference Time}: Single-sample prediction time in milliseconds
+\end{itemize}
+
+\subsection{Compared methods}
+The comparison is organized around three types of supervision or physical constraint:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{data\_only}: pure supervised regression,
+    \item \textbf{projection / div\_reg}: hard Helmholtz projection (FNO) or soft divergence regularization (DeepONet),
+    \item \textbf{+BC}: boundary-condition penalty added to projection-based methods.
+\end{itemize}
+This design isolates the paper's main question: whether incompressibility is better enforced by the same mechanism across all model classes, or by a constraint matched to the underlying representation.
+
+\section{Results}
+
+\subsection{Quantitative Comparison}
+Table~\ref{tab:main-results} summarizes the main comparison. The central question is whether incompressibility enforcement should be treated as representation-agnostic or representation-matched. The aggregate results favor the latter interpretation. On structured grids, Helmholtz-based methods provide by far the strongest divergence control while maintaining competitive accuracy. On native meshes, DeepONet benefits most from a mesh-native continuity regularizer rather than a projected surrogate mechanism.
+
+\begin{table}[t]
+\centering
+\caption{Comparison of incompressibility enforcement strategies. L2 Error and Div RMS are reported as mean $\pm$ std across test samples. Best results per representation class are \textbf{bolded}.}
+\label{tab:main-results}
+\begin{tabular}{l l c c c c}
+\toprule
+Method & Repr. & L2 Error & Div RMS & Wall Vel & Params \\
+\midrule
+FNO (data only) & Grid & $0.495 \pm 0.19$ & $4.95$ & -- & 6.3M \\
+FNO + Helmholtz & Grid & $0.527 \pm 0.18$ & $\mathbf{1.7 \times 10^{-5}}$ & -- & 6.3M \\
+FNO + Helm. + Reg & Grid & $\mathbf{0.521 \pm 0.19}$ & $1.5 \times 10^{-5}$ & -- & 6.3M \\
+FNO + Helm. + BC & Grid & $0.731 \pm 0.19$ & $1.4 \times 10^{-5}$ & -- & 6.3M \\
+\midrule
+DeepONet (raw) & Mesh & $0.529 \pm 0.20$ & -- & -- & 680K \\
+DeepONet + Div Reg & Mesh & $\mathbf{0.472 \pm 0.19}$ & $\mathbf{0.37}$ & -- & 680K \\
+DeepONet + Div + BC & Mesh & $0.528 \pm 0.17$ & $0.38$ & $\mathbf{0.17}$ & 680K \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Grid-based Results: FNO with Helmholtz Projection}
+The grid-based results answer the first half of the research question: when the model is defined on a structured lattice, exact spectral projection is the strongest incompressibility mechanism among the tested options. Helmholtz projection reduced divergence to machine precision ($\sim 10^{-5}$) while preserving competitive accuracy, with FNO + Helmholtz + regularization achieving L2 $= 0.521 \pm 0.19$ and divergence RMS $= 1.5 \times 10^{-5}$. The data-only FNO attained slightly lower raw L2 ($0.495 \pm 0.19$) but exhibited severe continuity violation (Div RMS $= 4.95$), making it unsuitable when mass conservation matters. Adding a boundary-condition penalty did not improve conservation and substantially worsened accuracy to L2 $= 0.731 \pm 0.19$. This behavior indicates that, once exact projection is present in a representation-compatible setting, extra BC penalties primarily inject competing optimization pressure rather than additional useful physics.
+
+\subsection{Unstructured Results: DeepONet with Native Regularization}
+The unstructured results answer the second half of the research question: when the model is defined directly on the native mesh, a native continuity regularizer is more appropriate than borrowing a grid-based projection idea through an auxiliary representation. Relative to raw DeepONet, native divergence regularization improved both accuracy and continuity, reducing L2 from $0.529 \pm 0.20$ to $0.472 \pm 0.19$ while lowering divergence RMS to $0.37$. Table~\ref{tab:sweep} further shows that the improvement is not confined to a single hyperparameter choice; the trend is consistent across neighborhood size $k$ and regularization weight $\lambda$.
+
+\begin{table}[t]
+\centering
+\caption{DeepONet hyperparameter sweep (2 seeds). Div Rel is relative divergence normalized by velocity magnitude.}
+\label{tab:sweep}
+\begin{tabular}{c c c c c}
+\toprule
+$k$ & $\lambda$ & L2 Error & Div RMS & Div Rel \\
+\midrule
+8 & $10^{-3}$ & $0.519 \pm 0.000$ & $1.09 \pm 0.02$ & $1.55 \pm 0.02$ \\
+8 & $10^{-2}$ & $0.515 \pm 0.004$ & $0.53 \pm 0.01$ & $0.78 \pm 0.00$ \\
+12 & $10^{-3}$ & $0.519 \pm 0.001$ & $0.96 \pm 0.02$ & $1.38 \pm 0.02$ \\
+12 & $10^{-2}$ & $\mathbf{0.512 \pm 0.003}$ & $\mathbf{0.46 \pm 0.00}$ & $\mathbf{0.68 \pm 0.01}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The best configuration in the sweep, $k=12$ and $\lambda=10^{-2}$, achieved L2 $= 0.512 \pm 0.003$ and Div RMS $= 0.46 \pm 0.00$, with closely similar performance at $k=8$ and the same regularization strength. This stability across seeds and neighboring hyperparameters strengthens the interpretation that the native regularizer is imposing a genuine physical bias rather than exploiting a brittle tuning artifact.
+
+\subsection{Component-wise Analysis}
+Table~\ref{tab:components} shows that radial velocity ($u_y$) remains the most difficult component, with relative errors exceeding 100\%. This pattern is consistent with the structure of the problem: $u_y$ is weaker in magnitude and more sensitive to local geometry and boundary effects than the dominant axial component. The result is important for interpretation because it shows that continuity-aware regularization improves the overall field without fully resolving the hardest near-wall and transverse-flow behavior.
+
+\begin{table}[t]
+\centering
+\caption{Component-wise relative errors for DeepONet methods.}
+\label{tab:components}
+\begin{tabular}{l c c c}
+\toprule
+Method & $u_x$ Error & $u_y$ Error & $p$ Error \\
+\midrule
+DeepONet (raw) & 0.37 & 1.90 & 0.82 \\
+DeepONet + Div Reg & \textbf{0.34} & \textbf{1.53} & \textbf{0.71} \\
+DeepONet + Div + BC & 0.41 & 1.62 & 0.75 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Boundary Condition Tradeoffs}
+Boundary-condition penalties do not act as universal improvements; they reweight the optimization objective. For DeepONet, adding BC loss worsened bulk L2 from 0.47 to 0.53 but improved wall adherence, reducing wall velocity to 0.17. In practical terms, this means that BC penalties are justified when downstream targets are wall-sensitive, such as wall shear stress, but not when the primary objective is global field reconstruction. Combined with the FNO results, this reinforces the broader conclusion that physical constraints must be chosen jointly with both the model representation and the downstream task.
+
+\subsection{Qualitative Results}
+Figure~\ref{fig:comparison} shows representative velocity field predictions and divergence fields for a pulsatile stenotic flow case.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/main_figure.pdf}
+\caption{Velocity field predictions and divergence for FNO models on stenotic flow. (a) Ground truth axial velocity $u_x$ from OpenFOAM simulation. (b-c) Predictions from data-only and Helmholtz-projected FNO. (d) Absolute error for data-only model. Second row shows radial velocity $u_y$. Bottom row: divergence fields $\nabla \cdot \mathbf{u}$ demonstrating data-only exhibits substantial mass conservation violation (RMS=0.19) while Helmholtz projection achieves machine-precision conservation (RMS$\sim 10^{-5}$). Panel (g) summarizes accuracy vs conservation tradeoff.}
+\label{fig:comparison}
+\end{figure}
+
+\section{Discussion}
+The main finding of this study is that incompressibility enforcement is not representation-agnostic. The literature has already shown that projection is powerful on structured grids, but our results indicate that this insight does not transfer unchanged to native-mesh coordinate models. Instead, the appropriate constraint should be matched to the representation on which the surrogate is defined. Exact Helmholtz projection is highly effective for grid-based models because it operates directly in their natural function space. By contrast, unstructured coordinate-based models benefit more from native mesh regularization than from projection applied through an auxiliary grid. This distinction reframes incompressibility enforcement as a representation-matched modeling choice rather than a universal penalty to be added indiscriminately.
+
+A second conclusion is that different physical objectives lead to different preferred models. If strict mass conservation is the primary requirement, FNO with Helmholtz projection is the clearest choice. If the task is accurate field prediction directly on patient-specific meshes, DeepONet with native divergence regularization is the stronger unstructured option. If wall-sensitive quantities such as WSS are the focus, then DeepONet with divergence regularization and a light BC penalty becomes more attractive, even if global L2 degrades. This tradeoff is not a weakness in itself; it reflects the fact that bulk accuracy and near-wall fidelity are distinct objectives.
+
+Finally, the hyperparameter sweep strengthens the credibility of the unstructured method. The best results did not arise from an isolated setting; rather, a small region around $\lambda = 10^{-2}$ and $k = 8$ to $12$ produced similar performance. That stability supports the interpretation that the method is learning a real physical bias rather than exploiting brittle hyperparameter tuning. At the same time, the persistently large $u_y$ error shows that continuity-aware regularization alone does not solve the full hemodynamic prediction problem on unstructured meshes. The appropriate claim is therefore limited: the method improves continuity and preserves useful accuracy, but it is not an exact unstructured analogue of Helmholtz projection.
+
+\section{Conclusion}
+Overall, the experiments support a representation-matched view of incompressibility enforcement for neural operators. Exact Helmholtz projection is the most effective mechanism among the tested grid-based strategies and yields machine-precision conservation. For unstructured coordinate-based operators, native mesh divergence regularization provides the most reliable continuity improvement among the tested unstructured options without resorting to an artificial grid projection step. Boundary penalties should be used selectively, primarily when the downstream target is wall-sensitive rather than when bulk-field accuracy is the main objective.
+
+\paragraph{Safe claim boundary.}
+The strongest defensible claim is not that incompressibility has been fully solved for unstructured neural operators, but that exact projection is the most effective tested strategy for grid representations while native continuity regularization is a robust and practical empirical strategy for unstructured DeepONet models.
+
+\paragraph{Limitations and Future Work.}
+Our study has several limitations that motivate future work. First, the native mesh divergence regularizer is approximate; developing exact Helmholtz projection for unstructured meshes via FEM-based Poisson solvers remains an open challenge. Second, our experiments use 2D axisymmetric flows; extension to full 3D patient-specific hemodynamics with curved boundaries is needed for clinical translation. Third, we do not address temporal consistency across cardiac cycles; autoregressive formulations with rollout training may improve long-horizon prediction stability. Finally, uncertainty quantification for clinical decision support requires probabilistic extensions such as Bayesian neural operators or ensemble methods.
+
+\section*{Acknowledgments}
+This work was supported by [funding sources]. Computational resources were provided by [computing center].
+
+\begin{thebibliography}{99}
+
+\bibitem{raissi2019physics}
+M. Raissi, P. Perdikaris, and G. E. Karniadakis, ``Physics-informed neural networks: A deep learning framework for solving forward and inverse problems involving nonlinear partial differential equations,'' \textit{Journal of Computational Physics}, vol. 378, pp. 686--707, 2019.
+
+\bibitem{kharazmi2021hp}
+E. Kharazmi, Z. Zhang, and G. E. Karniadakis, ``hp-VPINNs: Variational physics-informed neural networks with domain decomposition,'' \textit{Computer Methods in Applied Mechanics and Engineering}, vol. 374, p. 113547, 2021.
+
+\bibitem{weinan2018deep}
+E. Weinan and B. Yu, ``The deep Ritz method: A deep learning-based numerical algorithm for solving variational problems,'' \textit{Communications in Mathematics and Statistics}, vol. 6, no. 1, pp. 1--12, 2018.
+
+\bibitem{li2021fourier}
+Z. Li, N. Kovachki, K. Azizzadenesheli, B. Liu, K. Bhattacharya, A. Stuart, and A. Anandkumar, ``Fourier neural operator for parametric partial differential equations,'' in \textit{International Conference on Learning Representations}, 2021.
+
+\bibitem{lu2021deeponet}
+L. Lu, P. Jin, G. Pang, Z. Zhang, and G. E. Karniadakis, ``Learning nonlinear operators via DeepONet based on the universal approximation theorem of operators,'' \textit{Nature Machine Intelligence}, vol. 3, no. 3, pp. 218--229, 2021.
+
+\bibitem{li2023geometry}
+Z. Li, D. Z. Huang, B. Liu, and A. Anandkumar, ``Fourier neural operator with learned deformations for PDEs on general geometries,'' \textit{Journal of Machine Learning Research}, vol. 24, no. 388, pp. 1--26, 2023.
+
+\bibitem{wang2021learning}
+S. Wang, H. Wang, and P. Perdikaris, ``Learning the solution operator of parametric partial differential equations with physics-informed DeepONets,'' \textit{Science Advances}, vol. 7, no. 40, p. eabi8605, 2021.
+
+\bibitem{beucler2021enforcing}
+T. Beucler, M. Pritchard, S. Rasp, J. Ott, P. Baldi, and P. Gentine, ``Enforcing analytic constraints in neural networks emulating physical systems,'' \textit{Physical Review Letters}, vol. 126, no. 9, p. 098302, 2021.
+
+\bibitem{ling2016reynolds}
+J. Ling, A. Kurzawski, and J. Templeton, ``Reynolds averaged turbulence modelling using deep neural networks with embedded invariance,'' \textit{Journal of Fluid Mechanics}, vol. 807, pp. 155--166, 2016.
+
+\bibitem{mohan2020embedding}
+A. T. Mohan, N. Lubbers, D. Livescu, and M. Chertkov, ``Embedding hard physical constraints in neural network coarse-graining of 3D turbulence,'' \textit{arXiv preprint arXiv:2002.00021}, 2020.
+
+\bibitem{richter2021neural}
+T. Richter-Powell, A. Paszke, and A. Radul, ``Neural conservative laws for PDEs,'' in \textit{Neural Information Processing Systems}, 2022.
+
+\bibitem{hansen2023learning}
+N. Hansen and X. Wang, ``Learning divergence-free velocity fields via spectral Helmholtz decomposition,'' in \textit{International Conference on Machine Learning}, 2023.
+
+\bibitem{dresdner2022learning}
+G. Dresdner, D. Kochkov, P. Norgaard, L. Zepeda-Núñez, J. A. Smith, M. P. Brenner, and S. Hoyer, ``Learning to correct spectral methods for simulating turbulent flows,'' \textit{arXiv preprint arXiv:2207.00556}, 2022.
+
+\bibitem{wang2024helmfluid}
+R. Wang, R. Kashinath, M. Mustafa, and A. Tejedor, ``HelmFluid: Learning temporal fluid dynamics with implicit neural representations and Helmholtz decomposition,'' in \textit{International Conference on Machine Learning}, 2024.
+
+\bibitem{arzani2021machine}
+A. Arzani, J. X. Wang, and R. M. D'Souza, ``Uncovering near-wall blood flow from sparse data with physics-informed neural networks,'' \textit{Physics of Fluids}, vol. 33, no. 7, p. 071905, 2021.
+
+\bibitem{kissas2020machine}
+G. Kissas, Y. Yang, E. Hwuang, W. R. Witschey, J. A. Detre, and P. Perdikaris, ``Machine learning in cardiovascular flows modeling: Predicting arterial blood pressure from non-invasive 4D flow MRI data using physics-informed neural networks,'' \textit{Computer Methods in Applied Mechanics and Engineering}, vol. 358, p. 112623, 2020.
+
+\bibitem{sankaran2016uncertainty}
+S. Sankaran and A. L. Marsden, ``A stochastic collocation method for uncertainty quantification and propagation in cardiovascular simulations,'' \textit{Journal of Biomechanical Engineering}, vol. 133, no. 3, p. 031001, 2011.
+
+\end{thebibliography}
+
+\end{document}

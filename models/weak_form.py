@@ -30,20 +30,92 @@ class WeakFormLoss(nn.Module):
         domain_size: float = 1.0,
         viscosity: float = 0.01,
         quadrature: str = 'trapezoidal',
+        test_function_type: str = 'random',
+        n_test_modes: int = 8,
     ):
         super().__init__()
         self.resolution = resolution
         self.domain_size = domain_size
         self.viscosity = viscosity
         self.dx = domain_size / resolution
+        self.test_function_type = test_function_type
+        self.n_test_modes = n_test_modes
 
         # Quadrature weights (trapezoidal rule on uniform grid)
         # For interior: weight = dx^2, edges: dx^2/2, corners: dx^2/4
         # Simplified: use uniform weights for periodic domain
         self.register_buffer('quad_weight', torch.tensor(self.dx ** 2))
 
-        # Precompute derivative stencils (central differences)
-        # For higher accuracy, could use spectral derivatives
+        # Precompute sinusoidal test functions if needed
+        if test_function_type == 'sinusoidal':
+            self._init_sinusoidal_test_functions(resolution, n_test_modes)
+
+    def _init_sinusoidal_test_functions(self, resolution: int, n_modes: int):
+        """Initialize fixed sinusoidal test function basis."""
+        x = torch.linspace(0, 2*torch.pi, resolution)
+        y = torch.linspace(0, 2*torch.pi, resolution)
+        X, Y = torch.meshgrid(x, y, indexing='ij')
+
+        # Create n_modes x n_modes Fourier basis functions
+        test_funcs = []
+        for i in range(1, n_modes + 1):
+            for j in range(1, n_modes + 1):
+                phi = torch.sin(i * X) * torch.sin(j * Y)
+                test_funcs.append(phi)
+
+        # Stack: (n_modes^2, H, W)
+        test_basis = torch.stack(test_funcs, dim=0)
+        self.register_buffer('test_basis', test_basis)
+
+    def _get_test_functions(self, pred: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Generate test functions based on configured type."""
+        batch_size = pred.shape[0]
+        H, W = pred.shape[-2:]
+
+        if self.test_function_type == 'galerkin':
+            # Use solution as test function
+            return pred[:, 0], pred[:, 1], pred[:, 2]
+
+        elif self.test_function_type == 'random':
+            # Random smooth test functions (detached from computation graph)
+            device = pred.device
+            # Generate random coefficients for low-frequency modes
+            test_u = torch.randn(batch_size, H, W, device=device)
+            test_v = torch.randn(batch_size, H, W, device=device)
+            test_p = torch.randn(batch_size, H, W, device=device)
+            # Smooth with low-pass filter (blur)
+            kernel_size = max(3, H // 16)
+            if kernel_size % 2 == 0:
+                kernel_size += 1
+            sigma = kernel_size / 3
+            # Simple Gaussian smoothing via average pool
+            test_u = torch.nn.functional.avg_pool2d(
+                test_u.unsqueeze(1), kernel_size, stride=1, padding=kernel_size//2
+            ).squeeze(1)
+            test_v = torch.nn.functional.avg_pool2d(
+                test_v.unsqueeze(1), kernel_size, stride=1, padding=kernel_size//2
+            ).squeeze(1)
+            test_p = torch.nn.functional.avg_pool2d(
+                test_p.unsqueeze(1), kernel_size, stride=1, padding=kernel_size//2
+            ).squeeze(1)
+            return test_u.detach(), test_v.detach(), test_p.detach()
+
+        elif self.test_function_type == 'sinusoidal':
+            # Use precomputed sinusoidal basis (randomly weighted per sample)
+            n_basis = self.test_basis.shape[0]
+            device = pred.device
+            # Random weights for each sample
+            weights = torch.randn(batch_size, n_basis, device=device)
+            weights = weights / (weights.abs().sum(dim=1, keepdim=True) + 1e-8)
+            # Weighted sum: (batch, H, W)
+            test_basis = self.test_basis.to(device)
+            test_u = torch.einsum('bn,nhw->bhw', weights, test_basis)
+            test_v = torch.einsum('bn,nhw->bhw', weights, test_basis)
+            test_p = torch.einsum('bn,nhw->bhw', weights, test_basis)
+            return test_u, test_v, test_p
+
+        else:
+            raise ValueError(f"Unknown test_function_type: {self.test_function_type}")
 
     def gradient(self, f: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """Compute gradient using central differences with periodic BC."""
@@ -202,8 +274,8 @@ class WeakFormLoss(nn.Module):
         else:
             # Weak-form: integral residual
             if test_functions is None:
-                # Galerkin: use solution as test function
-                test_u, test_v, test_p = u, v, p
+                # Use configured test function generator
+                test_u, test_v, test_p = self._get_test_functions(pred)
             else:
                 test_u = test_functions[:, 0]
                 test_v = test_functions[:, 1]

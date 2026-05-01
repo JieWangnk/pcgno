@@ -1,13 +1,6 @@
-from .channel_generator import (
-    ChannelConfig,
-    ConstrictionGeometry,
-    SpectralNSSolver,
-    generate_dataset,
-)
+from .simple_channel import generate_dataset, generate_sample
 
 __all__ = [
-    'ChannelConfig',
-    'ConstrictionGeometry',
-    'SpectralNSSolver',
     'generate_dataset',
+    'generate_sample',
 ]

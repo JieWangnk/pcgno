@@ -1,0 +1,81 @@
+{
+  "config": {
+    "model_name": "fno",
+    "loss_type": "strong_physics",
+    "n_epochs": 30
+  },
+  "final_metrics": {
+    "l2_error": 0.7170576310157776,
+    "div_rms": 0.8676417779922485,
+    "div_max": 3.5568537521362305,
+    "pressure_error": 0.3787768292427063,
+    "inference_time_ms": 9.083424599957652,
+    "training_time_s": 133.37771892547607
+  },
+  "history": {
+    "train": [
+      {
+        "epoch": 1,
+        "data_loss": 0.8786472249031066,
+        "momentum_loss": 0.5781984788551927,
+        "continuity_loss": 0.8672070664633066,
+        "physics_loss": 1.4454055412486195,
+        "total_loss": 0.8931012773513793
+      },
+      {
+        "epoch": 10,
+        "data_loss": 0.45565030694007874,
+        "momentum_loss": 7.316468620300293,
+        "continuity_loss": 8.991855640411377,
+        "physics_loss": 16.308324241638182,
+        "total_loss": 0.6187335467338562
+      },
+      {
+        "epoch": 20,
+        "data_loss": 0.45516735553741455,
+        "momentum_loss": 7.342679595947265,
+        "continuity_loss": 8.978470573425293,
+        "physics_loss": 16.321150169372558,
+        "total_loss": 0.618378849029541
+      },
+      {
+        "epoch": 30,
+        "data_loss": 0.4551657152175903,
+        "momentum_loss": 7.3404996299743654,
+        "continuity_loss": 8.977763633728028,
+        "physics_loss": 16.318263244628906,
+        "total_loss": 0.618348343372345
+      }
+    ],
+    "test": [
+      {
+        "epoch": 1,
+        "l2_error": 0.7866254782676697,
+        "div_rms": 1.6933585262298585,
+        "div_max": 4.354122886657715,
+        "pressure_error": 0.48228400468826294
+      },
+      {
+        "epoch": 10,
+        "l2_error": 0.7162844109535217,
+        "div_rms": 0.8533108949661254,
+        "div_max": 3.482232189178467,
+        "pressure_error": 0.3784817886352539
+      },
+      {
+        "epoch": 20,
+        "l2_error": 0.7170532083511353,
+        "div_rms": 0.8684514236450195,
+        "div_max": 3.5698200702667235,
+        "pressure_error": 0.3800536501407623
+      },
+      {
+        "epoch": 30,
+        "l2_error": 0.7170576310157776,
+        "div_rms": 0.8676417779922485,
+        "div_max": 3.5568537521362305,
+        "pressure_error": 0.3787768292427063
+      }
+    ]
+  }
+}

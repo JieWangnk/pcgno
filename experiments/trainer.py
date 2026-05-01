@@ -56,7 +56,19 @@ class ChannelDataset(Dataset):
         train_ratio: float = 0.8,
     ):
         data = np.load(data_path, allow_pickle=True)
-        all_data = data['data']
+
+        # Handle different dataset formats
+        if 'train_samples' in data.files:
+            # Stenosis format: pre-split train/test
+            if split == 'train':
+                all_data = data['train_samples']
+            else:
+                all_data = data['test_samples']
+        elif 'data' in data.files:
+            # Channel format: single array to split
+            all_data = data['data']
+        else:
+            raise ValueError(f"Unknown dataset format. Keys: {data.files}")
 
         # Filter out samples with NaN/Inf values
         valid_data = []
@@ -65,13 +77,16 @@ class ChannelDataset(Dataset):
             if not (np.isnan(u).any() or np.isinf(u).any()):
                 valid_data.append(sample)
 
-        n_total = len(valid_data)
-        n_train = int(n_total * train_ratio)
-
-        if split == 'train':
-            self.data = valid_data[:n_train]
+        # Apply train_ratio only for 'data' format (already split for stenosis)
+        if 'data' in data.files:
+            n_total = len(valid_data)
+            n_train = int(n_total * train_ratio)
+            if split == 'train':
+                self.data = valid_data[:n_train]
+            else:
+                self.data = valid_data[n_train:]
         else:
-            self.data = valid_data[n_train:]
+            self.data = valid_data
 
     def __len__(self):
         return len(self.data)
@@ -87,22 +102,42 @@ class ChannelDataset(Dataset):
         # Stack as (3, H, W)
         fields = torch.stack([u, v, p], dim=0)
 
-        # Parameters as input conditioning
-        constriction = sample['params']['constriction']
-        Re = sample['params']['Re']
-
-        # Create input: broadcast params to spatial grid with positional encoding
+        # Create input: positional encoding + normalized parameters
         H, W = u.shape
 
         # Normalized coordinate grids [0, 1]
         y_grid = torch.linspace(0, 1, H).view(H, 1).expand(H, W)
         x_grid = torch.linspace(0, 1, W).view(1, W).expand(H, W)
 
-        constr_field = torch.full((H, W), constriction, dtype=torch.float32)
-        Re_field = torch.full((H, W), Re / 500.0, dtype=torch.float32)  # Normalize
+        input_channels = [x_grid, y_grid]
 
-        # Input: (4, H, W) - x, y, constriction, Re
-        inputs = torch.stack([x_grid, y_grid, constr_field, Re_field], dim=0)
+        # Add all parameters as input channels (normalized)
+        params = sample['params']
+        param_names = sorted(params.keys())
+
+        # Normalization ranges for common parameters
+        norm_ranges = {
+            'constriction': (0.2, 0.8),
+            'Re': (100, 800),
+            'severity': (0.4, 0.95),
+            'Ls_star': (0, 1),
+            'xs_star': (0, 1),
+            'Wo': (5, 15),
+            'A1': (0, 1), 'A2': (0, 1), 'A3': (0, 1), 'A4': (0, 1),
+        }
+
+        for name in param_names:
+            val = params[name]
+            # Normalize to [0, 1]
+            if name in norm_ranges:
+                lo, hi = norm_ranges[name]
+                val_norm = (val - lo) / (hi - lo + 1e-8)
+            else:
+                val_norm = val  # Already normalized or unknown
+            param_field = torch.full((H, W), val_norm, dtype=torch.float32)
+            input_channels.append(param_field)
+
+        inputs = torch.stack(input_channels, dim=0)
 
         # Mask
         mask = torch.from_numpy(sample['mask']).float()
@@ -111,7 +146,7 @@ class ChannelDataset(Dataset):
             'input': inputs,
             'target': fields,
             'mask': mask,
-            'params': {'constriction': constriction, 'Re': Re},
+            'params': params,
         }
 
 
@@ -149,10 +184,14 @@ class Trainer:
         """Setup neural operator model."""
         from models.baseline import get_model
 
+        # Determine in_channels from dataset (2 for x,y + n_params)
+        sample = self.train_dataset[0]
+        in_channels = sample['input'].shape[0]
+
         default_kwargs = {
-            'fno': {'in_channels': 4, 'out_channels': 3, 'modes1': 16, 'modes2': 8, 'width': 32},
-            'unet': {'in_channels': 4, 'out_channels': 3},
-            'mlp': {'input_dim': 4, 'output_dim': 3},
+            'fno': {'in_channels': in_channels, 'out_channels': 3, 'modes1': 16, 'modes2': 8, 'width': 32},
+            'unet': {'in_channels': in_channels, 'out_channels': 3},
+            'mlp': {'input_dim': in_channels, 'output_dim': 3},
         }
 
         kwargs = default_kwargs.get(self.config.model_name, {})
@@ -233,16 +272,20 @@ class Trainer:
 
         # Handle stream function: derive velocities from predicted stream function
         if self.use_stream_function:
-            # pred[:, 0] is stream function psi, pred[:, 1] is placeholder, pred[:, 2] is pressure
+            # pred[:, 0] is stream function psi, pred[:, 2] is pressure
             psi = pred[:, 0:1]  # (batch, 1, H, W)
             # u = d(psi)/dy, v = -d(psi)/dx (div-free by construction)
-            # Use finite differences
-            dy = 1.0 / psi.shape[2]
-            dx = 1.0 / psi.shape[3]
-            u = torch.gradient(psi, dim=2)[0] / dy
-            v = -torch.gradient(psi, dim=3)[0] / dx
-            pred_vel = torch.cat([u, v], dim=1)
-            pred = torch.cat([pred_vel.squeeze(1) if pred_vel.dim() > 4 else pred_vel, pred[:, 2:3]], dim=1)
+            # Use central differences for better accuracy
+            H, W = psi.shape[2], psi.shape[3]
+            dy = 1.0 / H
+            dx = 1.0 / W
+            # Central differences with periodic BC
+            dpsi_dy = (torch.roll(psi, -1, dims=2) - torch.roll(psi, 1, dims=2)) / (2 * dy)
+            dpsi_dx = (torch.roll(psi, -1, dims=3) - torch.roll(psi, 1, dims=3)) / (2 * dx)
+            u = dpsi_dy   # u = d(psi)/dy
+            v = -dpsi_dx  # v = -d(psi)/dx
+            pred_vel = torch.cat([u, v], dim=1)  # (batch, 2, H, W)
+            pred = torch.cat([pred_vel, pred[:, 2:3]], dim=1)
 
         # Projection regularizer mode: compute loss on raw pred, add regularizer
         if self.use_projection_reg and self.projection is not None:

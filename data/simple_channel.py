@@ -30,12 +30,55 @@ def constriction_factor(x: np.ndarray, x_c: float, sigma: float, strength: float
     return 1 - strength * np.exp(-(x - x_c)**2 / (2 * sigma**2))
 
 
+def helmholtz_project_numpy(u: np.ndarray, v: np.ndarray, domain_size: tuple = (1.0, 1.0)) -> tuple:
+    """
+    Project velocity field onto divergence-free subspace using spectral Helmholtz decomposition.
+
+    Solves: nabla^2 phi = div(u), then returns u - grad(phi)
+    """
+    H, W = u.shape
+    Lx, Ly = domain_size
+
+    # Wavenumbers
+    kx = np.fft.fftfreq(H, d=Lx/H) * 2 * np.pi
+    ky = np.fft.fftfreq(W, d=Ly/W) * 2 * np.pi
+    KX, KY = np.meshgrid(kx, ky, indexing='ij')
+
+    # Laplacian in Fourier space
+    k_sq = KX**2 + KY**2
+    k_sq[0, 0] = 1.0  # Avoid division by zero
+
+    # Nyquist mask for Hermitian symmetry
+    nyquist_mask = np.ones((H, W), dtype=bool)
+    nyquist_mask[H//2, :] = False
+    nyquist_mask[:, W//2] = False
+
+    # Compute divergence in Fourier space
+    u_hat = np.fft.fft2(u)
+    v_hat = np.fft.fft2(v)
+    div_hat = 1j * KX * u_hat + 1j * KY * v_hat
+    div_hat = div_hat * nyquist_mask
+
+    # Solve Poisson equation
+    phi_hat = -div_hat / k_sq
+    phi_hat[0, 0] = 0  # Zero mean
+
+    # Compute gradient of phi
+    grad_phi_x_hat = (1j * KX * phi_hat) * nyquist_mask
+    grad_phi_y_hat = (1j * KY * phi_hat) * nyquist_mask
+    grad_phi_x = np.fft.ifft2(grad_phi_x_hat).real
+    grad_phi_y = np.fft.ifft2(grad_phi_y_hat).real
+
+    return u - grad_phi_x, v - grad_phi_y
+
+
 def generate_sample(
     constriction: float,
     Re: float,
     resolution: tuple = (128, 32),
     length: float = 4.0,
     height: float = 1.0,
+    project_divfree: bool = True,
 ) -> dict:
     """
     Generate a single analytical channel flow sample.
@@ -44,8 +87,8 @@ def generate_sample(
     u(x, y) = f(x) * u_poiseuille(y * f(x))  # Scaled Poiseuille
     v(x, y) ≈ small correction for continuity
 
-    This is NOT an exact NS solution but a reasonable approximation
-    for training neural operators.
+    Args:
+        project_divfree: If True, apply Helmholtz projection to ensure div(u)=0
     """
     Nx, Ny = resolution
 
@@ -91,6 +134,10 @@ def generate_sample(
     u = u / U_max  # u in [0, 1]
     v = v / (U_max * 0.1)  # v much smaller than u
     p = (p - p.mean()) / (p.std() + 1e-8)  # Standardize pressure
+
+    # Project onto divergence-free subspace if requested
+    if project_divfree:
+        u, v = helmholtz_project_numpy(u, v, domain_size=(length, height))
 
     # Create wall mask (inside channel = True)
     local_height = height * f

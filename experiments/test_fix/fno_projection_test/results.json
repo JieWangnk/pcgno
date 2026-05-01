@@ -1,0 +1,45 @@
+{
+  "config": {
+    "model_name": "fno",
+    "loss_type": "projection",
+    "n_epochs": 10
+  },
+  "final_metrics": {
+    "l2_error": 0.4353577792644501,
+    "div_rms": 2.9127464949851854e-05,
+    "div_max": 0.00014703815802931785,
+    "pressure_error": 0.0054277233034372326,
+    "inference_time_ms": 19.119149690086488,
+    "training_time_s": 67.24912667274475
+  },
+  "history": {
+    "train": [
+      {
+        "epoch": 1,
+        "data_loss": 0.9243180871009826,
+        "total_loss": 0.9243180871009826
+      },
+      {
+        "epoch": 10,
+        "data_loss": 0.014974189437925816,
+        "total_loss": 0.014974189437925816
+      }
+    ],
+    "test": [
+      {
+        "epoch": 1,
+        "l2_error": 0.7882752180099487,
+        "div_rms": 1.922953801113181e-05,
+        "div_max": 8.03402386372909e-05,
+        "pressure_error": 0.4617583739757538
+      },
+      {
+        "epoch": 10,
+        "l2_error": 0.4353577792644501,
+        "div_rms": 2.9127464949851854e-05,
+        "div_max": 0.00014703815802931785,
+        "pressure_error": 0.0054277233034372326
+      }
+    ]
+  }
+}
