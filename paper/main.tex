@@ -173,7 +173,7 @@ Table~\ref{tab:main-results} summarizes the main comparison. The central questio
 
 \begin{table}[t]
 \centering
-\caption{Main comparison of incompressibility strategies across grid and mesh representations. L2 Error and Div RMS are reported as mean $\pm$ std over test samples. Best values within each representation class are \textbf{bold}. $^{\dagger}$The DeepONet + Div + BC row uses $\lambda = 10^{-1}$ from an earlier configuration; the Div Reg and BC variants are therefore not strictly matched on $\lambda$.}
+\caption{Main comparison of incompressibility strategies across grid and mesh representations. L2 Error and Div RMS are reported as mean $\pm$ std over test samples. Best values within each representation class are \textbf{bold}. All DeepONet rows are trained with $k=8$ neighbors, and the regularised variants share $\lambda = 10^{-2}$ on the continuity penalty so the BC ablation isolates the boundary-condition term.}
 \label{tab:main-results}
 \begin{tabular}{l l c c c c}
 \toprule
@@ -186,7 +186,7 @@ FNO + Helm. + BC & Grid & $0.731 \pm 0.19$ & $1.4 \times 10^{-5}$ & -- & 6.3M \\
 \midrule
 DeepONet (raw) & Mesh & $0.529 \pm 0.20$ & -- & -- & 680K \\
 DeepONet + Div Reg & Mesh & $\mathbf{0.508 \pm 0.20}$ & $0.59$ & -- & 680K \\
-DeepONet + Div + BC$^{\dagger}$ & Mesh & $0.528 \pm 0.17$ & $\mathbf{0.38}$ & $\mathbf{0.17}$ & 680K \\
+DeepONet + Div + BC & Mesh & $0.537 \pm 0.18$ & $\mathbf{0.58}$ & $\mathbf{0.17}$ & 680K \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -220,7 +220,7 @@ Table~\ref{tab:components} shows that radial velocity ($u_y$) remains the most d
 
 \begin{table}[t]
 \centering
-\caption{Component-wise relative errors for DeepONet variants ($u_x$, $u_y$, and $p$). Best per column in \textbf{bold}. $^{\dagger}$BC row uses $\lambda = 10^{-1}$ (see footnote in Table~\ref{tab:main-results}).}
+\caption{Component-wise relative errors for DeepONet variants ($u_x$, $u_y$, and $p$). Best per column in \textbf{bold}. All variants use $k=8$ neighbors and, where applicable, $\lambda = 10^{-2}$ on the continuity penalty.}
 \label{tab:components}
 \begin{tabular}{l c c c}
 \toprule
@@ -228,13 +228,13 @@ Method & $u_x$ Error & $u_y$ Error & $p$ Error \\
 \midrule
 DeepONet (raw) & 0.37 & 1.90 & 0.82 \\
 DeepONet + Div Reg & \textbf{0.35} & 1.85 & 0.77 \\
-DeepONet + Div + BC$^{\dagger}$ & 0.41 & \textbf{1.62} & \textbf{0.75} \\
+DeepONet + Div + BC & 0.41 & \textbf{1.76} & \textbf{0.76} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \subsection{Boundary Condition Tradeoffs}
-Boundary-condition penalties are not universal improvements; they reweight the objective. For DeepONet, adding the BC loss kept bulk L2 essentially unchanged (0.51 without BC vs.\ 0.53 with BC) while reducing wall velocity to 0.17 and improving the radial component $u_y$ from 1.85 to 1.62. BC penalties are therefore justified for wall-sensitive targets (for example WSS) and for fitting transverse flow components, but offer little benefit when the primary objective is global field reconstruction. Together with the FNO results, this reinforces that physical constraints should be selected jointly with model representation and downstream target. The BC run uses $\lambda = 10^{-1}$ rather than $10^{-2}$, so the comparison should be read as illustrative of the BC effect rather than as a strictly matched ablation; a tightly matched ($k$, $\lambda$) BC run is left to future work.
+Boundary-condition penalties are not universal improvements; they reweight the objective. With matched $k$ and $\lambda$, adding the BC loss leaves divergence essentially unchanged (Div RMS $0.59 \rightarrow 0.58$) and slightly increases bulk L2 ($0.51 \rightarrow 0.54$), but cuts wall velocity to $0.17$ and improves the radial component $u_y$ from $1.85$ to $1.76$. BC penalties are therefore justified for wall-sensitive targets (for example WSS) and for fitting transverse flow components, but offer little benefit when the primary objective is global field reconstruction. Together with the FNO results, this reinforces that physical constraints should be selected jointly with model representation and downstream target.
 
 \subsection{Qualitative Results}
 Figure~\ref{fig:comparison} shows representative velocity field predictions and divergence fields for a pulsatile stenotic flow case.
