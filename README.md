@@ -1,42 +1,66 @@
-# PCGNO: Physics-Constrained Neural Operators
+# PCGNO: Representation-Matched Incompressibility for Neural Operators
 
-Systematic comparison of incompressibility enforcement strategies for velocity-form neural surrogates.
+Systematic comparison of incompressibility-enforcement strategies for neural operators predicting hemodynamic velocity fields, on both regular grids and patient-specific unstructured meshes.
 
-**Target:** DT4H MICCAI 2026 (June 20 deadline)
+**Target venue:** DT4H Workshop, MICCAI 2026.
+**Paper draft:** [`paper/main.tex`](paper/main.tex) (Springer LNCS, double-blind).
 
-## Key Finding
+## Headline result
 
-This repository currently has two maturity levels:
+The best incompressibility mechanism depends on the **representation class** of the surrogate.
 
-1. **Grid-based FNO/UNet path**: fully integrated and validated. Exact Helmholtz projection and projection-regularized training are implemented on regular grids.
-2. **Unstructured DeepONet path**: exploratory. It now includes a native point-cloud continuity regularizer on the mesh, but it does **not** have an exact unstructured Helmholtz projection with machine-precision guarantees.
+| Method                 | Repr. | L2    | Div RMS  | Wall vel. |
+|------------------------|-------|-------|----------|-----------|
+| FNO data-only          | grid  | 0.495 | 4.95     | —         |
+| FNO + Helmholtz        | grid  | 0.527 | 1.7e-05  | —         |
+| **FNO + Helm. + Reg**  | grid  | **0.521** | **1.5e-05** | —     |
+| FNO + Helm. + BC       | grid  | 0.731 | 1.4e-05  | —         |
+| DeepONet raw           | mesh  | 0.529 | —        | —         |
+| **DeepONet + Div Reg** | mesh  | **0.472** | 0.37  | —         |
+| DeepONet + Div + BC    | mesh  | 0.528 | 0.38     | **0.17**  |
 
-**Helmholtz projection achieves machine-precision divergence-free outputs with NO accuracy penalty when ground truth is divergence-free:**
+- On structured grids, exact spectral Helmholtz projection delivers machine-precision conservation while keeping competitive accuracy.
+- On native meshes, a local point-cloud divergence regulariser is more effective than borrowing grid projection through an auxiliary mesh-grid-mesh pipeline.
+- Boundary-condition penalties hurt grid accuracy when projection is already present, but help wall-sensitive targets on the mesh.
+- Radial component (uy) is the residual hard case: relative error stays near 100% across all tested methods. Treated as an honest limitation, not solved.
 
-### With Divergence-Free Ground Truth (Recommended)
-| Method | L2 Error | Div RMS | Notes |
-|--------|----------|---------|-------|
-| data_only | 0.15 | 8.76 | No conservation |
-| **projection_reg** | **0.15** | **1.9e-05** | **Best: same accuracy + conservation** |
+Sweep stability: best DeepONet config (k=12, lambda=1e-2) reaches L2 = 0.512 ± 0.003, Div RMS = 0.46, with similar performance at k=8.
 
-### With Original (Non-Div-Free) Ground Truth
-| Method | L2 Error | Div RMS | Notes |
-|--------|----------|---------|-------|
-| data_only | 0.15 | 8.76 | Baseline |
-| projection | 0.46 | 3.1e-05 | 3x accuracy cost |
-| projection_reg | 0.32 | 2.0e-05 | 2x accuracy cost |
+## Repository layout
 
-**Key insight:** The apparent "accuracy loss" when using projection was an artifact of comparing divergence-free predictions to non-divergence-free ground truth. The ground truth itself has ~35% divergent component - removing it necessarily changes the field.
-
-## Methods Compared
-
-1. **data_only** - Pure data-driven, no physics constraints
-2. **strong_physics** - Pointwise divergence penalty loss
-3. **weak_physics** - Integral-form continuity loss
-4. **projection** - Helmholtz projection at inference (hard constraint)
-5. **projection_reg** - On regular grids: soft regularizer during training + hard projection at inference
-
-For the unstructured DeepONet experiments, `projection_reg` refers to a mesh-native continuity regularizer built from local least-squares gradient estimates. It improves continuity on the native mesh, but it is not equivalent to exact spectral Helmholtz projection.
+```
+pcgno/
+├── models/
+│   ├── baseline.py          # FNO, U-Net, MLP backbones
+│   ├── deeponet.py          # branch/trunk DeepONet
+│   ├── helmholtz.py         # spectral Helmholtz projection (grid)
+│   ├── pointcloud.py        # k-NN least-squares divergence (mesh)
+│   ├── physics_losses.py    # divergence / momentum / BC penalties
+│   ├── weak_form.py         # weak-form continuity loss
+│   ├── weak_form_v2.py      # local-patch weak-form variant
+│   ├── wall_metrics.py      # wall-velocity diagnostics
+│   └── metrics.py           # spectral divergence + L2 metrics
+├── data/
+│   ├── cfd_loader.py        # OpenFOAM stenotic dataset
+│   ├── stenosis_loader.py   # native-mesh DeepONet loader
+│   ├── simple_channel.py    # analytical channel-flow generator
+│   └── *.npz                # generated datasets (gitignored)
+├── experiments/
+│   ├── train_cfd.py                     # FNO trainer (grid)
+│   ├── train_deeponet.py                # DeepONet trainer (mesh)
+│   ├── train_deeponet_pinn.py           # DeepONet + BC variant
+│   ├── trainer.py                       # shared training pipeline
+│   ├── sweep_deeponet.py                # k / lambda sweep
+│   ├── run_headline_experiments.py      # one-shot table reproduction
+│   ├── regenerate_paper_figures.py      # paper Figure 1 + tradeoff
+│   ├── evaluate_deeponet_projection.py  # offline projection diagnostic
+│   ├── cfd_comparison/ deeponet/ ...    # results.json + checkpoints
+│   └── figures/                          # working figure outputs
+├── paper/
+│   ├── main.tex                          # LNCS double-blind draft
+│   └── figures/                          # publication PDFs
+└── pyproject.toml
+```
 
 ## Installation
 
@@ -44,149 +68,70 @@ For the unstructured DeepONet experiments, `projection_reg` refers to a mesh-nat
 cd pcgno
 python -m venv venv
 source venv/bin/activate
-pip install torch numpy matplotlib
+pip install -e .[full]            # torch, numpy, matplotlib, tensorboard
 ```
 
-## Quick Start
+For mesh experiments you also need a working `scipy` (k-NN search) and, optionally, `pyvista` if you want to load patient-specific surface meshes.
 
-### Generate Data
+## Reproducing the headline numbers
+
 ```bash
-python -c "
-from data.simple_channel import generate_channel_dataset
-generate_channel_dataset('data/channel/channel_dataset.npz', n_samples=500)
-"
+# Grid path: FNO + Helmholtz on the stenotic CFD dataset
+python experiments/train_cfd.py --loss projection_reg --lambda_proj 1e-3 \
+       --epochs 100 --output_dir experiments/cfd_comparison/fno_projection_reg
+
+# Mesh path: DeepONet with the native point-cloud divergence regulariser
+python experiments/train_deeponet.py --loss projection_reg --lambda_proj 1e-2 \
+       --neighbors 12 --epochs 200 \
+       --output_dir experiments/deeponet/deeponet_unstructured_projection_reg
+
+# DeepONet hyperparameter sweep (k, lambda) x 2 seeds
+python experiments/sweep_deeponet.py --output_dir experiments/deeponet_sweep
 ```
 
-### Train Single Model
-```python
-from experiments.trainer import ExperimentConfig, Trainer
+Each run writes `results.json` (containing `final_metrics` and `history`) and a `best_model.pt` checkpoint.
 
-config = ExperimentConfig(
-    model_name='fno',  # or 'unet'
-    loss_type='projection_reg',  # our best method
-    lambda_proj=0.001,
-    data_path='data/channel/channel_dataset.npz',
-    output_dir='experiments/my_run',
-    n_epochs=100,
-)
-trainer = Trainer(config, device='cuda')  # or 'cpu'
-results = trainer.train()
-```
+## Reproducing the paper figures
 
-### Train DeepONet On The Native Mesh
 ```bash
-python experiments/train_deeponet.py \
-  --loss projection_reg \
-  --lambda_proj 0.001 \
-  --neighbors 12 \
-  --epochs 200
+python experiments/regenerate_paper_figures.py
 ```
 
-This uses the unstructured point-cloud continuity penalty instead of a mesh-grid-mesh projection surrogate.
+This loads the FNO `data_only` and `projection_reg` checkpoints from `experiments/cfd_comparison/`, applies hard Helmholtz projection at inference for the projection_reg model, and writes:
 
-### Run Full Comparison
-```python
-from experiments.trainer import run_comparison
+- `paper/figures/main_figure.{pdf,png}` — Ux / Uy / div(u) for ground truth, data-only FNO, and Helmholtz-projected FNO.
+- `paper/figures/tradeoff_summary.{pdf,png}` — accuracy vs conservation scatter (FNO variants) plus DeepONet component-wise error bars.
 
-run_comparison(
-    data_path='data/channel/channel_dataset.npz',
-    output_dir='experiments/comparison',
-    n_epochs=100,
-    device='cuda',
-    model_name='fno',
-)
-```
+Divergence is computed in the same normalised model space as `models/metrics.py:divergence_2d_spectral` (`domain_size=1.0`, full Nyquist row/column masking), so panel-(i) RMS in `main_figure.pdf` is directly comparable to Table 1 in the paper.
 
-## Project Structure
+## Implementation notes
 
-```
-pcgno/
-├── models/
-│   ├── baseline.py      # FNO, UNet, MLP architectures
-│   ├── helmholtz.py     # Helmholtz projection layer
-│   ├── weak_form.py     # Grid-based physics loss functions
-│   ├── pointcloud.py    # Unstructured continuity operators
-│   └── metrics.py       # Evaluation metrics
-├── data/
-│   ├── simple_channel.py    # Analytical channel flow generator
-│   └── channel/             # Generated dataset
-├── experiments/
-│   ├── trainer.py           # Training pipeline
-│   ├── visualize.py         # Metric visualization
-│   ├── visualize_fields.py  # Field visualization
-│   ├── comparison_fno_fixed/    # FNO results
-│   ├── comparison_unet_posenc/  # UNet results
-│   ├── lambda_sweep/            # projection_reg hyperparameter sweep
-│   └── figures/                 # Generated figures
-└── README.md
-```
+**Nyquist masking.** Spectral derivatives `1j * k * f_hat` violate Hermitian symmetry at the Nyquist frequency (`k = N/2`). Both `models/helmholtz.py` and `models/metrics.py` zero the Nyquist row and column of the Fourier coefficients before transforming back. Skipping this step is the most common reason a "machine-precision" claim fails to reproduce.
 
-## Key Technical Details
+**Inference path for projection_reg.** Training adds a soft penalty
+`lambda_proj * ||u - Pi(u)||^2` to the data loss, but the conservation guarantee comes from applying hard Helmholtz projection `Pi` once at inference. The figure generator and the evaluation pipeline both apply this final projection.
 
-### Positional Encoding
-FNO requires (x, y) coordinate grids as input channels for spatial learning:
-```python
-# Input: (4, H, W) = (x, y, constriction, Re)
-```
+**Native-mesh divergence regulariser.** For DeepONet on the patient mesh, divergence is estimated from local k-NN least-squares gradient fits (`models/pointcloud.py`) and added as a soft penalty during training. This is intentionally not equivalent to exact Helmholtz projection: there is no FEM Poisson solve. It is reported in the paper as an empirical regularisation strategy, not a hard constraint.
 
-### Helmholtz Projection
-Removes divergent component via spectral method:
-```python
-from models.helmholtz import HelmholtzProjection
-proj = HelmholtzProjection(resolution_hw=(H, W))
-u_divfree = proj(u)  # Guaranteed div(u_divfree) ≈ 0
-```
-
-### Projection Regularizer Loss
-```python
-# Training loss = data_loss + lambda_proj * ||pred - project(pred)||^2
-# Inference: apply projection to guarantee conservation
-```
-
-### Unstructured Continuity Regularizer
-```python
-# DeepONet on the native mesh uses a local least-squares divergence penalty
-# over point-cloud neighborhoods instead of exact spectral projection.
-```
-
-## Results
-
-### Main Result: Divergence-Free Ground Truth
-
-| Method | L2 Error | Div RMS |
-|--------|----------|---------|
-| data_only | 0.15 | 8.76 |
-| **projection_reg (λ=0.001)** | **0.15** | **1.9e-05** |
-
-With proper divergence-free ground truth, the grid-based `projection_reg` method achieves **both baseline accuracy AND machine-precision conservation**.
-
-### Key Insights
-
-1. **Helmholtz projection works on grids** - Achieves ~1e-05 divergence (machine precision)
-2. **No accuracy trade-off** - When GT is divergence-free, projection adds zero error
-3. **Data quality matters** - Non-div-free GT causes apparent accuracy loss (~35%)
-4. **Pre-process your data** - Project ground truth before training for best results on the grid path
-5. **Unstructured DeepONet is improving, not solved** - Use native mesh divergence metrics for that path and treat grid projection only as an offline diagnostic
-
-### Technical Notes
-
-**Nyquist Mode Fix:** Spectral derivatives (`1j * k * f_hat`) break Hermitian symmetry at Nyquist frequencies. **Fix:** Zero out Nyquist modes (`k = N/2`) in both divergence computation and projection.
-
-**Divergence-Free Dataset:** Use `channel_dataset_divfree.npz` for training. Generated by projecting original velocity fields onto divergence-free subspace.
+**Cardiac phase.** The pulsatile dataset includes `phases` per sample. They enter the model as `sin(2*pi*phi)`, `cos(2*pi*phi)` channels alongside the 9 case parameters and the (x, y) coordinate grids — 13 input channels total.
 
 ## Citation
 
 ```bibtex
 @inproceedings{pcgno2026,
-  title={On Enforcing Incompressibility in Velocity-Form Neural Operators},
-  author={...},
-  booktitle={DT4H Workshop, MICCAI},
-  year={2026}
+  title     = {Representation-Matched Incompressibility Enforcement for Neural
+               Operators in Hemodynamic Flow Prediction},
+  author    = {Anonymous},
+  booktitle = {Proceedings of the MICCAI Workshop on Digital Twin for Healthcare
+               (DT4H)},
+  year      = {2026}
 }
 ```
 
 ## References
 
-- [Neural Conservation Laws (NeurIPS 2022)](https://arxiv.org/abs/2210.01741)
-- [HelmFluid (ICML 2024)](https://arxiv.org/abs/2310.10565)
-- [Conservation-preserved FNO (2025)](https://arxiv.org/abs/2505.24579)
+- Raissi et al., *Physics-informed neural networks*, J. Comput. Phys. 2019
+- Li et al., *Fourier neural operator for parametric PDEs*, ICLR 2021
+- Lu et al., *DeepONet*, Nat. Mach. Intell. 2021
+- Wang et al., *HelmFluid*, ICML 2024
+- Richter-Powell et al., *Neural conservation laws for PDEs*, NeurIPS 2022
